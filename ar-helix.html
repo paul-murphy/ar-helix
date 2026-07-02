@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Helix AR</title>
+<style>
+  :root{
+    --ink:#0b0e14;
+    --glow:#5ef2c8;
+    --strand:#8a7bff;
+    --paper:#eef1f6;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--paper);
+    font-family:'Segoe UI',system-ui,sans-serif}
+  canvas{display:block}
+
+  #ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:flex-end;padding:0 24px 48px;pointer-events:none;z-index:10;
+    background:radial-gradient(120% 80% at 50% 110%, rgba(94,242,200,.10), transparent 60%)}
+  #ui.hidden{display:none}
+  h1{font-size:clamp(34px,9vw,52px);font-weight:200;letter-spacing:.22em;
+    text-transform:uppercase;margin-bottom:6px}
+  h1 b{font-weight:700;color:var(--glow)}
+  #tagline{font-size:13px;letter-spacing:.08em;opacity:.65;margin-bottom:28px;text-align:center}
+  .btn{pointer-events:auto;border:0;border-radius:999px;padding:16px 34px;font-size:15px;
+    letter-spacing:.14em;text-transform:uppercase;font-weight:600;cursor:pointer;
+    color:var(--ink);background:var(--glow);box-shadow:0 0 24px rgba(94,242,200,.45);
+    margin-bottom:12px;transition:transform .15s}
+  .btn:active{transform:scale(.96)}
+  .btn.ghost{background:transparent;color:var(--paper);border:1px solid rgba(238,241,246,.35);
+    box-shadow:none;font-weight:400}
+  #status{font-size:12px;opacity:.55;min-height:32px;text-align:center;line-height:1.5;max-width:34ch}
+
+  #hint{position:fixed;top:0;left:0;right:0;padding:14px;text-align:center;font-size:13px;
+    letter-spacing:.06em;z-index:10;display:none;text-shadow:0 1px 4px rgba(0,0,0,.8)}
+  #exit{position:fixed;top:12px;right:12px;z-index:11;display:none;pointer-events:auto;
+    border:1px solid rgba(238,241,246,.4);background:rgba(11,14,20,.5);color:var(--paper);
+    border-radius:999px;padding:8px 16px;font-size:12px;letter-spacing:.1em;text-transform:uppercase}
+</style>
+</head>
+<body>
+
+<div id="ui">
+  <h1>HE<b>LIX</b></h1>
+  <div id="tagline">an animated double helix, anchored in your room</div>
+  <button class="btn" id="arBtn">Start AR</button>
+  <button class="btn ghost" id="previewBtn">3D preview</button>
+  <div id="status"></div>
+</div>
+
+<div id="hint"></div>
+<button id="exit">exit</button>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+  const ui = document.getElementById('ui');
+  const statusEl = document.getElementById('status');
+  const hint = document.getElementById('hint');
+  const exitBtn = document.getElementById('exit');
+  const arBtn = document.getElementById('arBtn');
+  const previewBtn = document.getElementById('previewBtn');
+
+  // ---------- renderer / scene ----------
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.xr.enabled = true;
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 40);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
+  const key = new THREE.DirectionalLight(0xffffff, 0.8);
+  key.position.set(1, 2, 1);
+  scene.add(key);
+
+  // ---------- helix ----------
+  const helix = new THREE.Group();
+  helix.visible = false;
+  scene.add(helix);
+
+  const TURNS = 3, HEIGHT = 0.6, RADIUS = 0.09, SEGS = 140, RUNGS = 22;
+  const colA = new THREE.Color(0x5ef2c8);
+  const colB = new THREE.Color(0x8a7bff);
+
+  function strandCurve(phase) {
+    const pts = [];
+    for (let i = 0; i <= SEGS; i++) {
+      const t = i / SEGS;
+      const a = t * TURNS * Math.PI * 2 + phase;
+      pts.push(new THREE.Vector3(Math.cos(a) * RADIUS, t * HEIGHT, Math.sin(a) * RADIUS));
+    }
+    return new THREE.CatmullRomCurve3(pts);
+  }
+
+  const matA = new THREE.MeshStandardMaterial({ color: colA, emissive: colA, emissiveIntensity: 0.55, roughness: 0.3, metalness: 0.2 });
+  const matB = new THREE.MeshStandardMaterial({ color: colB, emissive: colB, emissiveIntensity: 0.55, roughness: 0.3, metalness: 0.2 });
+
+  helix.add(new THREE.Mesh(new THREE.TubeGeometry(strandCurve(0), SEGS, 0.008, 8, false), matA));
+  helix.add(new THREE.Mesh(new THREE.TubeGeometry(strandCurve(Math.PI), SEGS, 0.008, 8, false), matB));
+
+  // rungs
+  const rungMats = [];
+  for (let i = 0; i < RUNGS; i++) {
+    const t = i / (RUNGS - 1);
+    const a = t * TURNS * Math.PI * 2;
+    const p1 = new THREE.Vector3(Math.cos(a) * RADIUS, t * HEIGHT, Math.sin(a) * RADIUS);
+    const p2 = new THREE.Vector3(-p1.x, p1.y, -p1.z);
+    const len = p1.distanceTo(p2);
+    const m = new THREE.MeshStandardMaterial({
+      color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.2,
+      transparent: true, opacity: 0.85, roughness: 0.4
+    });
+    rungMats.push(m);
+    const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, len, 6), m);
+    rung.position.copy(p1).add(p2).multiplyScalar(0.5);
+    rung.lookAt(p2);
+    rung.rotateX(Math.PI / 2);
+    helix.add(rung);
+  }
+
+  // node spheres on strands
+  const nodeGeo = new THREE.SphereGeometry(0.011, 12, 12);
+  for (let i = 0; i < RUNGS; i++) {
+    const t = i / (RUNGS - 1);
+    const a = t * TURNS * Math.PI * 2;
+    const s1 = new THREE.Mesh(nodeGeo, matA);
+    s1.position.set(Math.cos(a) * RADIUS, t * HEIGHT, Math.sin(a) * RADIUS);
+    const s2 = new THREE.Mesh(nodeGeo, matB);
+    s2.position.set(-s1.position.x, s1.position.y, -s1.position.z);
+    helix.add(s1, s2);
+  }
+
+  // orbiting particles
+  const P = 90;
+  const pGeo = new THREE.BufferGeometry();
+  const pPos = new Float32Array(P * 3);
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({
+    color: 0xbdfff0, size: 0.006, transparent: true, opacity: 0.9, sizeAttenuation: true
+  }));
+  helix.add(particles);
+
+  // soft base ring under the helix
+  const base = new THREE.Mesh(
+    new THREE.RingGeometry(RADIUS * 1.2, RADIUS * 1.9, 48),
+    new THREE.MeshBasicMaterial({ color: colA, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
+  );
+  base.rotation.x = -Math.PI / 2;
+  helix.add(base);
+
+  // ---------- AR reticle ----------
+  const reticle = new THREE.Mesh(
+    new THREE.RingGeometry(0.06, 0.075, 40).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: colA, transparent: true, opacity: 0.9 })
+  );
+  reticle.matrixAutoUpdate = false;
+  reticle.visible = false;
+  scene.add(reticle);
+
+  // ---------- animation ----------
+  const clock = new THREE.Clock();
+  function animateHelix() {
+    const t = clock.getElapsedTime();
+    helix.rotation.y = t * 0.7;
+    const s = 1 + Math.sin(t * 2) * 0.02;
+    helix.scale.set(s, 1, s);
+
+    // pulse traveling up the rungs
+    for (let i = 0; i < rungMats.length; i++) {
+      const w = (Math.sin(t * 3 - i * 0.45) + 1) / 2;
+      rungMats[i].emissiveIntensity = 0.15 + w * 1.1;
+      rungMats[i].opacity = 0.5 + w * 0.5;
+    }
+    matA.emissiveIntensity = 0.45 + Math.sin(t * 2.2) * 0.2;
+    matB.emissiveIntensity = 0.45 + Math.cos(t * 2.2) * 0.2;
+
+    // particles spiraling upward
+    for (let i = 0; i < P; i++) {
+      const u = ((t * 0.12) + i / P) % 1;
+      const a = u * TURNS * Math.PI * 2 + i * 2.1;
+      const r = RADIUS * (1.35 + 0.25 * Math.sin(t + i));
+      pPos[i * 3] = Math.cos(a) * r;
+      pPos[i * 3 + 1] = u * HEIGHT;
+      pPos[i * 3 + 2] = Math.sin(a) * r;
+    }
+    pGeo.attributes.position.needsUpdate = true;
+  }
+
+  // ---------- AR mode ----------
+  let xrSession = null, hitTestSource = null, viewerSpace = null, placed = false;
+
+  async function startAR() {
+    try {
+      xrSession = await navigator.xr.requestSession('immersive-ar', {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay'],
+        domOverlay: { root: document.body }
+      });
+    } catch (e) {
+      statusEl.textContent = 'AR was blocked here. If you opened this inside another app, download the file and host it over HTTPS (e.g. GitHub Pages), then open that link in Chrome.';
+      return;
+    }
+
+    ui.classList.add('hidden');
+    hint.style.display = 'block';
+    exitBtn.style.display = 'block';
+    hint.textContent = 'Move your phone slowly to find a surface…';
+    placed = false;
+    helix.visible = false;
+    helix.rotation.set(0, 0, 0);
+
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(xrSession);
+
+    viewerSpace = await xrSession.requestReferenceSpace('viewer');
+    hitTestSource = await xrSession.requestHitTestSource({ space: viewerSpace });
+
+    xrSession.addEventListener('select', () => {
+      if (reticle.visible) {
+        helix.position.setFromMatrixPosition(reticle.matrix);
+        helix.visible = true;
+        placed = true;
+        hint.textContent = 'Tap again to move it. Walk around it!';
+      }
+    });
+
+    xrSession.addEventListener('end', () => {
+      xrSession = null; hitTestSource = null;
+      reticle.visible = false;
+      hint.style.display = 'none';
+      exitBtn.style.display = 'none';
+      ui.classList.remove('hidden');
+      renderer.setAnimationLoop(null);
+      statusEl.textContent = '';
+    });
+
+    renderer.setAnimationLoop((time, frame) => {
+      if (frame && hitTestSource) {
+        const hits = frame.getHitTestResults(hitTestSource);
+        if (hits.length) {
+          const pose = hits[0].getPose(renderer.xr.getReferenceSpace());
+          reticle.visible = true;
+          reticle.matrix.fromArray(pose.transform.matrix);
+          if (!placed) hint.textContent = 'Tap to place the helix';
+        } else {
+          reticle.visible = false;
+        }
+      }
+      animateHelix();
+      renderer.render(scene, camera);
+    });
+  }
+
+  exitBtn.addEventListener('click', () => xrSession && xrSession.end());
+
+  // ---------- fallback 3D preview ----------
+  let previewOn = false, rotX = 0.3, rotY = 0, dist = 1.1;
+  function startPreview() {
+    previewOn = true;
+    ui.classList.add('hidden');
+    hint.style.display = 'block';
+    exitBtn.style.display = 'block';
+    hint.textContent = 'Drag to rotate · pinch to zoom';
+    helix.visible = true;
+    helix.position.set(0, -HEIGHT / 2, 0);
+    scene.background = new THREE.Color(0x0b0e14);
+
+    renderer.setAnimationLoop(() => {
+      camera.position.set(
+        Math.sin(rotY) * Math.cos(rotX) * dist,
+        Math.sin(rotX) * dist,
+        Math.cos(rotY) * Math.cos(rotX) * dist
+      );
+      camera.lookAt(0, 0, 0);
+      animateHelix();
+      renderer.render(scene, camera);
+    });
+  }
+
+  exitBtn.addEventListener('click', () => {
+    if (previewOn) {
+      previewOn = false;
+      renderer.setAnimationLoop(null);
+      scene.background = null;
+      helix.visible = false;
+      hint.style.display = 'none';
+      exitBtn.style.display = 'none';
+      ui.classList.remove('hidden');
+    }
+  });
+
+  // touch controls for preview
+  let lastX = 0, lastY = 0, lastPinch = 0;
+  renderer.domElement.addEventListener('touchstart', e => {
+    if (!previewOn) return;
+    if (e.touches.length === 1) { lastX = e.touches[0].clientX; lastY = e.touches[0].clientY; }
+    else if (e.touches.length === 2) {
+      lastPinch = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                             e.touches[0].clientY - e.touches[1].clientY);
+    }
+  }, { passive: true });
+  renderer.domElement.addEventListener('touchmove', e => {
+    if (!previewOn) return;
+    if (e.touches.length === 1) {
+      rotY += (e.touches[0].clientX - lastX) * 0.008;
+      rotX = Math.max(-1.4, Math.min(1.4, rotX + (e.touches[0].clientY - lastY) * 0.008));
+      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+    } else if (e.touches.length === 2) {
+      const p = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                           e.touches[0].clientY - e.touches[1].clientY);
+      dist = Math.max(0.4, Math.min(3, dist * (lastPinch / p)));
+      lastPinch = p;
+    }
+  }, { passive: true });
+  // mouse fallback for desktop
+  let dragging = false;
+  renderer.domElement.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+  window.addEventListener('mouseup', () => dragging = false);
+  window.addEventListener('mousemove', e => {
+    if (!previewOn || !dragging) return;
+    rotY += (e.clientX - lastX) * 0.008;
+    rotX = Math.max(-1.4, Math.min(1.4, rotX + (e.clientY - lastY) * 0.008));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  renderer.domElement.addEventListener('wheel', e => {
+    if (previewOn) dist = Math.max(0.4, Math.min(3, dist + e.deltaY * 0.001));
+  }, { passive: true });
+
+  // ---------- capability check ----------
+  arBtn.addEventListener('click', startAR);
+  previewBtn.addEventListener('click', startPreview);
+
+  if (navigator.xr && navigator.xr.isSessionSupported) {
+    navigator.xr.isSessionSupported('immersive-ar').then(ok => {
+      if (!ok) {
+        arBtn.style.opacity = 0.4;
+        statusEl.textContent = 'AR not available in this context — use 3D preview, or host this file over HTTPS and open it in Android Chrome.';
+      } else {
+        statusEl.textContent = 'AR ready · point your camera at the floor or a table';
+      }
+    }).catch(() => {
+      statusEl.textContent = 'Could not query AR support. 3D preview always works.';
+    });
+  } else {
+    arBtn.style.opacity = 0.4;
+    statusEl.textContent = 'WebXR not detected in this browser/context — try Android Chrome, or use 3D preview.';
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+})();
+</script>
+</body>
+</html>
